@@ -1,0 +1,6 @@
+@ApiVuelos_HostAddress = http://localhost:5017
+
+GET {{ApiVuelos_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

@@ -1,0 +1,23 @@
+@media (max-width: 1320px) {
+    .layout {
+        grid-template-columns: 1fr;
+    }
+
+    .flight {
+        grid-template-columns: 90px minmax(0, 1fr) 100px auto;
+    }
+
+    .booking {
+        margin-top: 0;
+    }
+}
+
+@media (max-width: 850px) {
+    .flight {
+        grid-template-columns: 1fr;
+    }
+
+    .fare {
+        text-align: left;
+    }
+}

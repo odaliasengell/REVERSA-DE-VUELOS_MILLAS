@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ApiFidelizacion/ApiFidelizacion.csproj" />
+    <Project Path="src/ApiVuelos/ApiVuelos.csproj" />
+    <Project Path="src/PanelMillas/PanelMillas.csproj" />
+    <Project Path="src/PortalReservas/PortalReservas.csproj" />
+    <Project Path="src/VuelosMillasResilientes.Contracts/VuelosMillasResilientes.Contracts.csproj" />
+    <Project Path="src/VuelosMillasResilientes.ServiceDefaults/VuelosMillasResilientes.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VuelosMillasResilientes.Tests/VuelosMillasResilientes.Tests.csproj" />
+  </Folder>
+</Solution>

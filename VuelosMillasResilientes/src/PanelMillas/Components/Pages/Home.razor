@@ -1,0 +1,119 @@
+@page "/"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject IHttpClientFactory HttpClients
+
+<PageTitle>AeroAndes Miles</PageTitle>
+
+<nav><div class="brand"><span>✦</span>AeroAndes <b>Miles</b></div><div class="status">● ACTUALIZACIÓN AUTOMÁTICA</div></nav>
+
+<header>
+    <div><span class="eyebrow">CLIENTE 2 · PROGRAMA DE FIDELIZACIÓN</span><h1>Tu viaje continúa<br>con cada milla.</h1><p>Consulta tu nivel, saldo y movimientos acreditados por cada reserva.</p></div>
+    <div class="lookup"><label>Correo del viajero</label><div><input @bind="email" @onkeydown="BuscarEnter" /><button @onclick="BuscarAsync">Consultar</button></div></div>
+</header>
+
+@if (!string.IsNullOrEmpty(error)) { <div class="notice">@error</div> }
+
+<div class="dashboard">
+    <section>
+        @if (cuenta is null)
+        {
+            <div class="welcome"><div>✈</div><h2>Aún no encontramos millas</h2><p>Realiza una reserva desde el Portal de Reservas usando el correo <b>@email</b>.</p></div>
+        }
+        else
+        {
+            <article class="member-card @cuenta.NivelVip.ToLowerInvariant()">
+                <div class="card-top"><div><span>AEROANDES MILES</span><h2>@cuenta.Nombre</h2><small>@cuenta.Email</small></div><div class="tier">@cuenta.NivelVip</div></div>
+                <div class="balance"><span>Millas disponibles</span><strong>@cuenta.MillasDisponibles.ToString("N0")</strong></div>
+                <div class="progress-info"><span>Millas históricas: @cuenta.MillasHistoricas.ToString("N0")</span><span>@TextoSiguiente(cuenta)</span></div>
+                <div class="progress"><i style="width:@Progreso(cuenta)%"></i></div>
+            </article>
+
+            <div class="stats">
+                <div><span>Vuelos acreditados</span><strong>@cuenta.Movimientos.Count</strong></div>
+                <div><span>Última actualización</span><strong>@cuenta.ActualizadaEn.LocalDateTime.ToString("dd MMM, HH:mm")</strong></div>
+                <div><span>Próximo nivel</span><strong>@ProximoNivel(cuenta.NivelVip)</strong></div>
+            </div>
+
+            <section class="movements">
+                <div class="section-title"><div><span class="eyebrow blue">ACTIVIDAD</span><h2>Historial de millas</h2></div><span>@cuenta.Movimientos.Count movimientos</span></div>
+                @foreach (var mov in cuenta.Movimientos)
+                {
+                    <div class="movement"><div class="plane">✈</div><div><b>@mov.Ruta</b><span>@mov.CodigoVuelo · Reserva @mov.CodigoReserva</span><small>@mov.Clase · @mov.MillasBase millas × @mov.Multiplicador</small></div><div class="earned"><strong>+@mov.MillasOtorgadas.ToString("N0")</strong><span>@mov.CreadoEn.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</span></div></div>
+                }
+            </section>
+        }
+    </section>
+
+    <aside>
+        <section class="levels">
+            <span class="eyebrow blue">NIVELES VIP</span><h2>Beneficios por volar</h2>
+            <div><i class="bronze-dot"></i><span><b>Bronze</b><small>Desde 0 millas</small></span></div>
+            <div><i class="silver-dot"></i><span><b>Silver</b><small>Desde 5.000 millas</small></span></div>
+            <div><i class="gold-dot"></i><span><b>Gold</b><small>Desde 15.000 millas</small></span></div>
+            <div><i class="platinum-dot"></i><span><b>Platinum</b><small>Desde 30.000 millas</small></span></div>
+        </section>
+
+        <section class="dlq">
+            <div class="section-title"><h2>Dead Letter Queue</h2><span>@mensajesDlq.Count</span></div>
+            <p>Eventos inválidos aislados sin detener las reservas correctas.</p>
+            @if (mensajesDlq.Count == 0) { <div class="empty">✓ Cola limpia</div> }
+            @foreach (var item in mensajesDlq)
+            {
+                <div class="dead"><b>@item.Razon</b><span>@item.Detalle</span><small>@item.Id</small></div>
+            }
+        </section>
+
+        <section class="ranking">
+            <h2>Viajeros destacados</h2>
+            @foreach (var item in cuentas.Take(5))
+            {
+                <div><span class="avatar">@Iniciales(item.Nombre)</span><span><b>@item.Nombre</b><small>@item.NivelVip</small></span><strong>@item.MillasHistoricas.ToString("N0")</strong></div>
+            }
+        </section>
+    </aside>
+</div>
+
+@code {
+    private sealed record DlqDto(string Id, string? Razon, string? Detalle, DateTimeOffset EncoladoEn);
+    private readonly PeriodicTimer timer = new(TimeSpan.FromSeconds(3));
+    private CancellationTokenSource? cts;
+    private string email = "ana@example.com";
+    private CuentaMillasDto? cuenta;
+    private List<CuentaMillasDto> cuentas = [];
+    private List<DlqDto> mensajesDlq = [];
+    private string? error;
+    private HttpClient Api => HttpClients.CreateClient("ApiFidelizacion");
+
+    protected override async Task OnInitializedAsync() { await CargarAsync(); cts = new(); _ = RefrescarAsync(cts.Token); }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            cuentas = await Api.GetFromJsonAsync<List<CuentaMillasDto>>("/api/clientes") ?? [];
+            mensajesDlq = await Api.GetFromJsonAsync<List<DlqDto>>("/api/dlq") ?? [];
+            await BuscarCuentaAsync(false);
+        }
+        catch (Exception ex) { error = $"No se pudo conectar con Fidelización: {ex.Message}"; }
+    }
+
+    private Task BuscarAsync() => BuscarCuentaAsync(true);
+    private async Task BuscarCuentaAsync(bool mostrarError)
+    {
+        var response = await Api.GetAsync($"/api/clientes/{Uri.EscapeDataString(email)}");
+        if (response.IsSuccessStatusCode) { cuenta = await response.Content.ReadFromJsonAsync<CuentaMillasDto>(); error = null; }
+        else { cuenta = null; if (mostrarError) error = "El cliente todavía no tiene millas acreditadas."; }
+    }
+    private async Task BuscarEnter(KeyboardEventArgs e) { if (e.Key == "Enter") await BuscarAsync(); }
+    private async Task RefrescarAsync(CancellationToken token)
+    {
+        try { while (await timer.WaitForNextTickAsync(token)) { await CargarAsync(); await InvokeAsync(StateHasChanged); } }
+        catch (OperationCanceledException) { }
+    }
+    private static string TextoSiguiente(CuentaMillasDto c) => c.MillasParaSiguienteNivel == 0 ? "Nivel máximo alcanzado" : $"Faltan {c.MillasParaSiguienteNivel:N0} para avanzar";
+    private static string ProximoNivel(string actual) => actual switch { "Bronze" => "Silver", "Silver" => "Gold", "Gold" => "Platinum", _ => "Máximo" };
+    private static int Progreso(CuentaMillasDto c) => c.NivelVip switch { "Bronze" => Math.Min(100, c.MillasHistoricas * 100 / 5000), "Silver" => Math.Min(100, (c.MillasHistoricas - 5000) * 100 / 10000), "Gold" => Math.Min(100, (c.MillasHistoricas - 15000) * 100 / 15000), _ => 100 };
+    private static string Iniciales(string nombre) => string.Concat(nombre.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => x[0])).ToUpperInvariant();
+    public ValueTask DisposeAsync() { cts?.Cancel(); cts?.Dispose(); timer.Dispose(); return ValueTask.CompletedTask; }
+}

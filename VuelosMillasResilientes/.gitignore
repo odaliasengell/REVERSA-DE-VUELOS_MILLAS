@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+.vscode/
+.aspire/
+.agents/
+TestResults/
+*.user
+*.suo

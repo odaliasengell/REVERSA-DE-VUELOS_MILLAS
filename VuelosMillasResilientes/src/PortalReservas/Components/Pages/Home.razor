@@ -1,0 +1,251 @@
+@page "/"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject IHttpClientFactory HttpClients
+
+<PageTitle>AeroAndes · Reservas</PageTitle>
+
+<nav><div class="brand"><span>✈</span>AeroAndes</div><div class="secure">● SISTEMA OPERATIVO</div></nav>
+
+<header class="hero">
+    <span class="eyebrow">VUELA MÁS ALTO</span>
+    <h1>Tu próximo destino<br><em>empieza aquí.</em></h1>
+    <p>Reserva tu vuelo y acumula millas automáticamente, incluso si el sistema de fidelización está temporalmente fuera de servicio.</p>
+</header>
+
+<section class="searchbox">
+    <label>Origen<input placeholder="Quito" @bind="origen" /></label>
+    <div class="arrow">→</div>
+    <label>Destino<input placeholder="Miami" @bind="destino" /></label>
+    <button @onclick="BuscarAsync">Buscar vuelos</button>
+</section>
+
+@if (!string.IsNullOrEmpty(aviso)) { <div class="notice @tipoAviso">@aviso</div> }
+
+<div class="layout">
+    <section>
+        <div class="title-row"><div><span class="eyebrow dark">VUELOS DISPONIBLES</span><h2>@vuelos.Count opciones encontradas</h2></div><button class="outline" @onclick="LimpiarBusquedaAsync">Ver todos</button></div>
+        @foreach (var vuelo in vuelos)
+        {
+            <article class="flight @(seleccionado?.Id == vuelo.Id ? "selected" : "")">
+                <div class="flight-code"><span>@vuelo.Codigo</span><small>@vuelo.FechaSalida.LocalDateTime.ToString("ddd, dd MMM")</small></div>
+                <div class="route">
+                    <div><strong>@CodigoCiudad(vuelo.Origen)</strong><span>@vuelo.FechaSalida.LocalDateTime.ToString("HH:mm")</span><small>@vuelo.Origen</small></div>
+                    <div class="line"><span>✈</span><small>@Duracion(vuelo)</small></div>
+                    <div><strong>@CodigoCiudad(vuelo.Destino)</strong><span>@vuelo.FechaLlegada.LocalDateTime.ToString("HH:mm")</span><small>@vuelo.Destino</small></div>
+                </div>
+                <div class="fare"><small>Desde</small><strong>$@vuelo.PrecioBase.ToString("N0")</strong><span>@vuelo.AsientosDisponibles asientos</span></div>
+                <button @onclick="() => SeleccionarAsync(vuelo)">Elegir</button>
+            </article>
+        }
+
+        <section class="reservations">
+            <div class="title-row"><h2>Mis reservas</h2><span>@reservas.Count</span></div>
+            @if (reservas.Count == 0) { <p class="muted">Las reservas confirmadas aparecerán aquí.</p> }
+            @foreach (var reserva in reservas)
+            {
+                <div class="ticket"><b>@reserva.CodigoReserva</b><span>@reserva.CodigoVuelo · @reserva.Origen → @reserva.Destino</span><span>Asiento @reserva.Asiento · @reserva.Clase</span><strong>$@reserva.TotalPagado.ToString("N2")</strong></div>
+            }
+        </section>
+    </section>
+
+    <aside>
+        <section class="booking">
+            <span class="eyebrow dark">COMPLETAR RESERVA</span>
+            @if (seleccionado is null)
+            {
+                <div class="empty-plane">✈</div><h3>Selecciona un vuelo</h3><p>Elige una opción para ingresar los datos del pasajero.</p>
+            }
+            else
+            {
+                <div class="chosen"><b>@seleccionado.Codigo</b><span>@CodigoCiudad(seleccionado.Origen) → @CodigoCiudad(seleccionado.Destino)</span><strong>$@PrecioFinal().ToString("N2")</strong></div>
+                <label>Nombre completo<input @bind="nombre" /></label>
+                <label>Correo de viajero frecuente<input @bind="email" /></label>
+                <label>Documento<input @bind="documento" /></label>
+                <div class="seat-map-heading">
+                    <div><span class="eyebrow dark">MAPA DEL AVIÓN</span><h3>Elige tu asiento</h3></div>
+                    @if (!string.IsNullOrWhiteSpace(asiento)) { <span class="selected-seat">@asiento · @NombreClase(clase)</span> }
+                </div>
+                <div class="seat-legend">
+                    <span><i class="available"></i>Disponible</span>
+                    <span><i class="occupied"></i>Ocupado</span>
+                    <span><i class="chosen-seat"></i>Seleccionado</span>
+                </div>
+                @if (cargandoAsientos)
+                {
+                    <div class="seat-loading">Cargando disponibilidad...</div>
+                }
+                else if (mapaAsientos is not null)
+                {
+                    <div class="aircraft-shell">
+                        <div class="aircraft-nose">✈</div>
+                        @foreach (var zona in ClasesCabina)
+                        {
+                            var asientosZona = mapaAsientos.Asientos.Where(x => x.Clase == zona).ToList();
+                            <section class="cabin-zone @zona.ToLowerInvariant()">
+                                <header>
+                                    <div><b>@NombreClase(zona)</b><small>@DescripcionClase(zona)</small></div>
+                                    <span>@asientosZona.Count(x => !x.Ocupado) libres</span>
+                                </header>
+                                @foreach (var fila in asientosZona.GroupBy(x => NumeroFila(x.Codigo)).OrderBy(x => x.Key))
+                                {
+                                    <div class="seat-row">
+                                        <span class="row-number">@fila.Key</span>
+                                        <div class="seats">
+                                            @foreach (var item in fila.OrderBy(x => x.Codigo[^1]))
+                                            {
+                                                <button type="button"
+                                                        class="seat @(item.Ocupado ? "occupied" : "available") @(asiento == item.Codigo ? "selected" : "")"
+                                                        disabled="@item.Ocupado"
+                                                        title="@(item.Ocupado ? $"Asiento {item.Codigo} ocupado" : $"Elegir asiento {item.Codigo} en {NombreClase(item.Clase)}")"
+                                                        aria-label="@(item.Ocupado ? $"Asiento {item.Codigo} ocupado" : $"Asiento {item.Codigo} disponible, {NombreClase(item.Clase)}")"
+                                                        @onclick="() => SeleccionarAsiento(item)">@item.Codigo[^1]</button>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            </section>
+                        }
+                        <div class="aircraft-tail">SALIDA</div>
+                    </div>
+                }
+                <div class="miles-preview"><span>Millas que recibirás</span><strong>+@MillasEstimadas().ToString("N0")</strong></div>
+                <button class="primary" disabled="@procesando" @onclick="ReservarAsync">@(procesando ? "Confirmando..." : "Confirmar y pagar")</button>
+            }
+        </section>
+
+        <section class="outbox">
+            <div class="title-row"><h3>Garantía de entrega</h3><span class="badge">@pendientes.Count(x => x.Estado == "Pendiente") pendientes</span></div>
+            <p>Cada reserva queda protegida localmente antes de enviar sus millas.</p>
+            @foreach (var mensaje in pendientes.TakeLast(5).Reverse())
+            {
+                <div class="event"><i class="@mensaje.Estado.ToLowerInvariant()"></i><span><b>@mensaje.Estado</b><small>@mensaje.CreadoEn.LocalDateTime.ToString("HH:mm:ss") · @mensaje.Intentos intento(s)</small></span></div>
+            }
+            <button class="dlq-button" @onclick="EnviarInvalidoAsync">Generar evento inválido para DLQ</button>
+        </section>
+    </aside>
+</div>
+
+@code {
+    private readonly PeriodicTimer timer = new(TimeSpan.FromSeconds(3));
+    private CancellationTokenSource? cts;
+    private List<VueloDto> vuelos = [];
+    private List<ReservaDto> reservas = [];
+    private List<MensajePendienteDto> pendientes = [];
+    private MapaAsientosDto? mapaAsientos;
+    private VueloDto? seleccionado;
+    private string origen = "", destino = "", nombre = "Ana Torres", email = "ana@example.com", documento = "1312345678", clase = "Economy", asiento = "";
+    private string? aviso;
+    private string tipoAviso = "ok";
+    private bool procesando, cargandoAsientos;
+    private static readonly string[] ClasesCabina = ["First", "Business", "Economy"];
+    private HttpClient Api => HttpClients.CreateClient("ApiVuelos");
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarAsync(); cts = new(); _ = RefrescarAsync(cts.Token);
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            vuelos = await Api.GetFromJsonAsync<List<VueloDto>>("/api/vuelos") ?? [];
+            pendientes = await Api.GetFromJsonAsync<List<MensajePendienteDto>>("/api/mensajes-pendientes") ?? [];
+            reservas = await Api.GetFromJsonAsync<List<ReservaDto>>($"/api/reservas?email={Uri.EscapeDataString(email)}") ?? [];
+        }
+        catch (Exception ex) { Mostrar($"No se pudo conectar con API de Vuelos: {ex.Message}", false); }
+    }
+
+    private async Task BuscarAsync()
+    {
+        vuelos = await Api.GetFromJsonAsync<List<VueloDto>>($"/api/vuelos?origen={Uri.EscapeDataString(origen)}&destino={Uri.EscapeDataString(destino)}") ?? [];
+    }
+    private async Task LimpiarBusquedaAsync() { origen = destino = ""; await CargarAsync(); }
+    private async Task SeleccionarAsync(VueloDto vuelo)
+    {
+        seleccionado = vuelo; asiento = ""; aviso = null;
+        await CargarMapaAsync(vuelo.Id, true);
+    }
+
+    private async Task CargarMapaAsync(Guid vueloId, bool mostrarCarga)
+    {
+        if (mostrarCarga) cargandoAsientos = true;
+        try { mapaAsientos = await Api.GetFromJsonAsync<MapaAsientosDto>($"/api/vuelos/{vueloId}/asientos"); }
+        catch (Exception ex) { Mostrar($"No se pudo cargar el mapa de asientos: {ex.Message}", false); }
+        finally { if (mostrarCarga) cargandoAsientos = false; }
+    }
+
+    private void SeleccionarAsiento(AsientoVueloDto item)
+    {
+        if (item.Ocupado) return;
+        asiento = item.Codigo; clase = item.Clase; aviso = null;
+    }
+
+    private async Task ReservarAsync()
+    {
+        if (seleccionado is null) return;
+        if (string.IsNullOrWhiteSpace(asiento))
+        {
+            Mostrar("Selecciona un asiento disponible en el mapa del avión.", false);
+            return;
+        }
+        procesando = true;
+        try
+        {
+            var request = new CrearReservaRequest(seleccionado.Id, nombre, email, documento, clase, asiento);
+            var response = await Api.PostAsJsonAsync("/api/reservas", request);
+            if (response.IsSuccessStatusCode)
+            {
+                var reserva = await response.Content.ReadFromJsonAsync<ReservaDto>();
+                Mostrar($"Reserva {reserva?.CodigoReserva} confirmada. Tus millas se procesarán automáticamente.", true);
+                asiento = ""; seleccionado = null; mapaAsientos = null;
+            }
+            else
+            {
+                Mostrar(await LeerErrorAsync(response), false);
+                await CargarMapaAsync(seleccionado.Id, false);
+            }
+            await CargarAsync();
+        }
+        finally { procesando = false; }
+    }
+
+    private async Task EnviarInvalidoAsync()
+    {
+        var response = await Api.PostAsync("/api/demo/evento-invalido", null);
+        Mostrar(response.IsSuccessStatusCode ? "Evento inválido enviado; revísalo en el Panel de Millas." : "No se pudo crear la prueba.", response.IsSuccessStatusCode);
+        await CargarAsync();
+    }
+
+    private async Task RefrescarAsync(CancellationToken token)
+    {
+        try { while (await timer.WaitForNextTickAsync(token)) { await CargarAsync(); await InvokeAsync(StateHasChanged); } }
+        catch (OperationCanceledException) { }
+    }
+
+    private decimal PrecioFinal() => seleccionado is null ? 0 : seleccionado.PrecioBase * (clase == "Business" ? 1.65m : clase == "First" ? 2.35m : 1m);
+    private int MillasEstimadas() => seleccionado is null ? 0 : (int)(seleccionado.DistanciaMillas * (clase == "Business" ? 1.5m : clase == "First" ? 2m : 1m));
+    private static string CodigoCiudad(string ciudad) { var i = ciudad.IndexOf('('); return i >= 0 ? ciudad.Substring(i + 1, 3) : ciudad[..Math.Min(3, ciudad.Length)].ToUpperInvariant(); }
+    private static string Duracion(VueloDto v) { var d = v.FechaLlegada - v.FechaSalida; return $"{(int)d.TotalHours}h {d.Minutes}m"; }
+    private static int NumeroFila(string codigo) => int.Parse(codigo[..^1]);
+    private static string NombreClase(string clase) => clase switch { "First" => "Primera clase", "Business" => "Business", _ => "Economy" };
+    private static string DescripcionClase(string clase) => clase switch { "First" => "Máxima comodidad", "Business" => "Espacio preferente", _ => "Tarifa estándar" };
+    private static async Task<string> LeerErrorAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            var error = await response.Content.ReadFromJsonAsync<RespuestaError>();
+            if (!string.IsNullOrWhiteSpace(error?.Mensaje)) return error.Mensaje;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException) { }
+
+        var contenido = await response.Content.ReadAsStringAsync();
+        return string.IsNullOrWhiteSpace(contenido)
+            ? "No se pudo completar la reserva. Intenta nuevamente."
+            : contenido.Trim().Trim('"');
+    }
+    private void Mostrar(string texto, bool ok) { aviso = texto; tipoAviso = ok ? "ok" : "error"; }
+    private sealed record RespuestaError(string? Mensaje);
+    public ValueTask DisposeAsync() { cts?.Cancel(); cts?.Dispose(); timer.Dispose(); return ValueTask.CompletedTask; }
+}
